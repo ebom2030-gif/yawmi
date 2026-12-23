@@ -246,9 +246,43 @@ async function nGetAll(env, C, since) { const db = env.DB, u = C.u, tn = C.tn, p
     QR[4].forEach(g => { if (drop[g.kind]) drop[g.kind].push(g.id); });
     out.delta = 1; out.drop = drop; }
   return out; }
-async function nSaveItem(env, C, obj) { const db = env.DB, u = C.u, tn = C.tn; if (!obj || !obj.id) throw new UErr('بيانات غير صالحة'); let ev = null;
+// v287: دمج آمن للحفظ — كل جهاز يرسل ما غيّره فقط (c) وقيمته السابقة عنده (p)، ويُطبَّق على أحدث نسخة في الخادم.
+// فلا يستطيع جهاز يحمل نسخة قديمة أن يمسح ما لم يغيّره المستخدم بيده. وعند تعديل الحقل نفسه من جهازين: القوائم تُدمج بنداً بنداً، وغيرها يُعتمد الأحدث وتُحفظ النسخة الأخرى في سلة المحذوفات.
+const META287 = new Set(['id', 'updatedAt', 'updatedBy', 'createdBy', '_chg', '_s287', '_at', '_by', '_off', '_nofin', '__proto__', 'constructor', 'prototype']);
+const empty287 = v => v == null || v === '' || v === false || v === 0 || (typeof v === 'object' && !Object.keys(v).length);
+const isObj287 = x => !!x && typeof x === 'object' && !Array.isArray(x);
+function keyer287(L) { const all = [].concat(...L); if (!all.length) return x => J(x);
+  if (all.every(x => !isObj287(x))) return x => J(x);
+  for (const f of ['id', 'name', 'phase']) { if (all.every(x => isObj287(x) && x[f] != null && String(x[f]).trim()) && L.every(A => new Set(A.map(x => String(x[f]))).size === A.length)) return x => String(x[f]); }
+  return null; }
+function arr287(prev, mine, cur, append) { const key = append ? (x => (isObj287(x) && x.id) ? 'i' + x.id : J(x)) : keyer287([prev, mine, cur]); if (!key) return null;
+  const mp = L => { const m = new Map(); L.forEach(x => { const k = key(x); if (!m.has(k)) m.set(k, x); }); return m; }; const P = mp(prev), N = mp(mine), C = mp(cur), out = [];
+  for (const [k, m] of N) { const p = P.get(k), c = C.get(k);
+    if (c === undefined) { if (p !== undefined && J(p) === J(m)) continue; out.push(m); continue; } // حذفه جهاز آخر ولم أعدّله
+    if (J(c) === J(m) || (p !== undefined && J(c) === J(p))) { out.push(m); continue; }
+    if (p !== undefined && J(m) === J(p)) { out.push(c); continue; }
+    if (isObj287(m) && isObj287(c)) { const o = Object.assign({}, c), b = isObj287(p) ? p : {}; new Set([...Object.keys(m), ...Object.keys(b)]).forEach(f => { if (J(m[f]) !== J(b[f])) { if (f in m) o[f] = m[f]; else delete o[f]; } }); out.push(o); } else out.push(m); }
+  for (const [k, c] of C) { if (N.has(k)) continue; const p = P.get(k); if (p === undefined || J(p) !== J(c)) out.push(c); } // أضافه أو عدّله جهاز آخر
+  if (append && out.every(isObj287)) out.sort((x, y) => String(x.date || '').localeCompare(String(y.date || '')));
+  return out; }
+function merge287(old, inc, s, seen) { const T = seen || old, m = JSON.parse(J(old)), conf = [], pv = isObj287(s.p) ? s.p : {};
+  const keys = (Array.isArray(s.c) ? s.c : []).filter(k => typeof k === 'string' && !META287.has(k));
+  for (const k of keys) { const mine = inc[k], prev = pv[k], cur = T[k]; if (J(mine) === J(cur)) continue;
+    if (prev === undefined && cur !== undefined && !empty287(cur) && empty287(mine)) continue; // قيمة فارغة أضافها البرنامج تلقائياً وليست تعديلاً من المستخدم
+    const put = v => { if (v === undefined) delete m[k]; else m[k] = v; };
+    if (J(cur) === J(prev)) { put(mine); continue; }
+    const a = Array.isArray(cur) && Array.isArray(mine) && (prev == null || Array.isArray(prev)) ? arr287(prev || [], mine, cur, APPEND275.has(k)) : null;
+    if (a) m[k] = a; else { put(mine); conf.push(k); } }
+  return { m, conf }; }
+const differs287 = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].some(k => !META287.has(k) && J(a[k]) !== J(b[k]));
+async function keep287(db, C, kind, o, why, uid) { await db.prepare('INSERT INTO trash (id, tn, kind, rid, title, data, uid, uname, priv, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(crypto.randomUUID(), C.tn, kind, String(o.id), (why + ' — ' + (o.title || o.name || '')).slice(0, 200), J(o), uid === undefined ? C.u.id : uid, C.u.name || '', o.space === 'p' ? 1 : 0, Date.now()).run(); }
+const take287 = o => { const s = o && isObj287(o._s287) ? o._s287 : null; if (o) delete o._s287; return s && !s.n && Array.isArray(s.c) ? s : null; };
+
+async function nSaveItem(env, C, obj) { const db = env.DB, u = C.u, tn = C.tn; if (!obj || !obj.id) throw new UErr('بيانات غير صالحة'); let ev = null; const s287 = take287(obj); let mg287 = null;
   const row = await db.prepare('SELECT data FROM items WHERE tn = ? AND id = ?').bind(tn, String(obj.id)).first(), old = row ? JSON.parse(row.data) : null;
-  if (old && old.space === 'p' && old.owner !== u.id) throw new UErr('غير مسموح'); const ow0 = old ? old.owner : '';
+  if (old && old.space === 'p' && old.owner !== u.id) throw new UErr('غير مسموح');
+  if (old && s287) { const off = obj._off; mg287 = merge287(old, obj, s287); mg287.diff = differs287(mg287.m, obj); obj = mg287.m; if (off) obj._off = off; } // v287
+  const ow0 = old ? old.owner : '';
   /* v154 private move guard */ if(old&&obj.space==='p'&&old.space!=='p'&&(old.owner!==u.id||old.assignedBy||old.wf?.strict||wfReq(old)))throw new UErr('التكليف الوظيفي لا ينقل لمساحة خاصة؛ راجع مصدر التكليف');
   const canAp = o => { if (!o) return false; if (u.role === 'owner') return true; if (o.assignedBy && o.assignedBy === u.id) return true; const r = wfReq(o); if (r && r.ap === u.id) return true; return can(u, 'approve') && o.owner !== u.id && seeScope(u, byId(C, o.owner)); };
   const approverFor = o => { const ab = o.assignedBy && byId(C, o.assignedBy); if (ab && ab.active !== false) return ab.id; const ow = byId(C, o.owner) || {}; const L = C.US.filter(a => a.active !== false && a.id !== o.owner && (a.role === 'owner' || can(a, 'approve')) && seeScope(a, ow)).sort((a, b) => rank(a.role) - rank(b.role)); return L.length ? L[0].id : ''; };
@@ -270,11 +304,12 @@ async function nSaveItem(env, C, obj) { const db = env.DB, u = C.u, tn = C.tn; i
   ['done', 'star', 'pv'].forEach(k => obj[k] = !!obj[k]); if (!obj.due) obj.due = null;
   // v116: تعديل تم بدون إنترنت وتعارض مع تعديل أحدث من مستخدم آخر — تُحفظ النسخة الأخرى في سلة المحذوفات ولا تضيع
   const offAt = Number(obj._off || 0); delete obj._off; let conf = null;
-  if (old && offAt && Number(old._at || 0) > offAt && old._by && old._by !== u.id) { conf = (byId(C, old._by) || {}).name || 'مستخدم آخر';
+  if (mg287 && mg287.conf.length) { if (old._by && old._by !== u.id) conf = (byId(C, old._by) || {}).name || 'مستخدم آخر'; await keep287(db, C, 'item', old, 'نسخة قبل التعارض'); }
+  else if (!mg287 && old && offAt && Number(old._at || 0) > offAt && old._by && old._by !== u.id) { conf = (byId(C, old._by) || {}).name || 'مستخدم آخر';
     await db.prepare('INSERT INTO trash (id, tn, kind, rid, title, data, uid, uname, priv, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(crypto.randomUUID(), tn, 'item', String(old.id), ('نسخة قبل التعارض — ' + (old.title || '')).slice(0, 200), J(old), u.id, u.name || '', old.space === 'p' ? 1 : 0, Date.now()).run(); }
   obj._at = Date.now(); obj._by = u.id;
   await upItem(db, tn, obj, Date.now()).run(); await enqueue(db, C, 'item', obj.id, 'saveItem', [obj]); if (ev) await audit(db, C, ev[0], ev[1], ev[2]);
-  return { calId: obj.calId || '', todo: obj.todo || '', conflict: conf }; }
+  return { calId: obj.calId || '', todo: obj.todo || '', conflict: conf, merged: !!(mg287 && mg287.diff) }; }
 async function goneMark(db, tn, kind, id) { await db.prepare('INSERT INTO gone (tn, kind, id, at) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET at = excluded.at').bind(tn, kind, String(id), Date.now()).run(); }
 async function nDeleteItem(env, C, id) { const db = env.DB, u = C.u, tn = C.tn; const row = await db.prepare('SELECT data FROM items WHERE tn = ? AND id = ?').bind(tn, String(id)).first(); if (!row) return true; const o = JSON.parse(row.data);
   if (o.space === 'p' && o.owner !== u.id) throw new UErr('غير مسموح'); if (o.space === 'p' && !C.po) throw new UErr('أعمالك الخاصة مقفلة — افتحها بالرقم السري أولاً');
@@ -380,10 +415,19 @@ function guardProjectPermissions157(C,p,old){
 // v275: عند تعديل مستخدمَين للمشروع نفسه، السجلات التي تُضاف فقط (السجل، أحداث المتابعة) تُدمج ولا يمسح أحدهما ما أضافه الآخر
 const APPEND275 = new Set(['log', 'followEvents']);
 function mergeLog275(a, b) { const key = x => x && (x.id || [x.date, x.at, x.kind, x.subject, x.details].join('|')); const seen = new Set(b.map(key)); return a.filter(x => !seen.has(key(x))).concat(b).sort((x, y) => String(x && x.date || '').localeCompare(String(y && y.date || ''))); }
-async function nSaveProject(env, C, p, base, force) { const db = env.DB, tn = C.tn; if (!p || !p.id || !String(p.name || '').trim()) throw new UErr('اكتب اسم المشروع'); if (J(p).length > 600000) throw new UErr('بيانات المشروع كبيرة جداً — احذف بعض الملفات أو الجداول');
+async function nSaveProject(env, C, p, base, force) { const db = env.DB, tn = C.tn, s287 = take287(p); if (!p || !p.id || !String(p.name || '').trim()) throw new UErr('اكتب اسم المشروع'); if (J(p).length > 600000) throw new UErr('بيانات المشروع كبيرة جداً — احذف بعض الملفات أو الجداول');
   const row = await db.prepare('SELECT data, updated_at FROM projects WHERE tn = ? AND id = ?').bind(tn, String(p.id)).first(), old = row ? JSON.parse(row.data) : null;
   let merged = false; const chg = Array.isArray(p._chg) ? p._chg.filter(k => typeof k === 'string' && !/^(id|createdBy|space|updatedAt|updatedBy)$/.test(k)) : null; delete p._chg;
-  if (old && base && !force && Number(old.updatedAt || 0) > Number(base) + 1000) {
+  if (old && !force && s287) { // v287: الدمج الآمن
+    const priv = old.space === 'p' ? old.createdBy === C.u.id : true; if (!priv) throw new UErr('غير مسموح');
+    const seen = old.space === 'p' || can(C.u, 'finance') ? old : stripFin(old), r = merge287(old, p, s287, seen); merged = differs287(seen === old ? r.m : stripFin(r.m), p);
+    if (!differs287(r.m, old)) return merged ? { updatedAt: old.updatedAt || 0, merged: true, p: seen } : { updatedAt: old.updatedAt || 0 };
+    if (r.conf.length) await keep287(db, C, 'project', old, 'نسخة قبل التعارض', seen === old ? undefined : ''); // بيانات مالية: تظهر للإدارة فقط
+    p = r.m; }
+  else if (old && !force && !base && !(chg && chg.length)) { // جهاز بنسخة قديمة من البرنامج لا يذكر ما غيّره: لا تُستبدل النسخة الحالية
+    if (!differs287(p, old)) return { updatedAt: old.updatedAt || 0 };
+    await keep287(db, C, 'project', p, 'نسخة لم تُعتمد من جهاز قديم'); throw new UErr('هذا الجهاز يعمل بنسخة قديمة من البرنامج — أعد تحميل الصفحة ثم كرّر التعديل. نسختك محفوظة في «سلة المحذوفات»'); }
+  else if (old && !force && (!base || Number(old.updatedAt || 0) > Number(base) + 1000)) {
     // v122: دمج تلقائي حقلاً حقلاً — تعديلك يُطبَّق على أحدث نسخة دون إلغاء تعديلات الآخرين
     if (chg && chg.length) { const m = JSON.parse(J(old)); chg.forEach(k => { if (k in p) m[k] = (APPEND275.has(k) && Array.isArray(p[k]) && Array.isArray(old[k])) ? mergeLog275(old[k], p[k]) : p[k]; else delete m[k]; }); p = m; merged = true; }
     else throw new UErr('CONFLICT:' + ((byId(C, old.updatedBy) || {}).name || '') + '|' + old.updatedAt); }
@@ -409,12 +453,14 @@ function validateBrokerValues(contact, old) {
     if (![value, percentage, collected].every(Number.isFinite) || value < 0 || percentage < 0 || percentage > 100 || collected < 0 || collected > value * percentage / 100 + .005) throw new UErr('راجع قيمة العقد ونسبة العمولة والمحصّل');
   });
 }
-async function nSaveContact(env, C, c) { const db = env.DB, tn = C.tn; if (!c || !c.id || !String(c.name || '').trim()) throw new UErr('اكتب اسم العميل'); if (J(c).length > 90000) throw new UErr('بيانات العميل كبيرة جداً');
+async function nSaveContact(env, C, c) { const db = env.DB, tn = C.tn, s287 = take287(c); let mg287 = false; if (!c || !c.id || !String(c.name || '').trim()) throw new UErr('اكتب اسم العميل'); if (J(c).length > 90000) throw new UErr('بيانات العميل كبيرة جداً');
   const row = await db.prepare('SELECT data FROM contacts WHERE tn = ? AND id = ?').bind(tn, String(c.id)).first(), old = row ? JSON.parse(row.data) : null;
+  if (old && s287) { if (old.space === 'p' && old.createdBy !== C.u.id) throw new UErr('غير مسموح'); const hid = old.space !== 'p' && !xcan(C.X, C.u, 'brk'), r = merge287(old, c, s287, hid ? Object.assign({}, old, { refs: [] }) : old);
+    mg287 = differs287(hid ? Object.assign({}, r.m, { refs: [] }) : r.m, c); if (!differs287(r.m, old)) return mg287 ? { merged: true } : true; if (r.conf.length) await keep287(db, C, 'contact', old, 'نسخة قبل التعارض', hid ? '' : undefined); c = r.m; if (hid) c.refs = old.refs || []; } // v287
   if (old) { contactGuard(C, { space: old.space || '', createdBy: old.createdBy || '', cat: old.cat || c.cat || '' }); c.createdBy = old.createdBy || C.u.id; c.space = old.space || ''; if (old.cat === 'contractor' && !xcan(C.X, C.u, 'brk') && c.space !== 'p') c.refs = old.refs || []; }
   else { c.createdBy = C.u.id; c.space = c.space === 'p' ? 'p' : ''; contactGuard(C, c); }
   validateBrokerValues(c, old);
-  c.updatedAt = Date.now(); await upCont(db, tn, c, c.updatedAt).run(); await enqueue(db, C, 'contact', c.id, 'saveContact', [c]); return true; }
+  c.updatedAt = Date.now(); await upCont(db, tn, c, c.updatedAt).run(); await enqueue(db, C, 'contact', c.id, 'saveContact', [c]); return mg287 ? { merged: true } : true; }
 async function nDelete(env, C, kind, id) { const db = env.DB, tn = C.tn, table = DEL[kind]; const row = await db.prepare(`SELECT data FROM ${table} WHERE tn = ? AND id = ?`).bind(tn, String(id)).first(); if (!row) return true; const o = JSON.parse(row.data);
   if (kind === 'contact') contactGuard(C, o); else projGuard(C, { space: o.space || '', createdBy: o.createdBy || '' }); if (!xcan(C.X, C.u, 'del')) throw new UErr('ليس لديك صلاحية الحذف');
   await db.prepare(`DELETE FROM ${table} WHERE tn = ? AND id = ?`).bind(tn, String(id)).run(); await goneMark(db, tn, kind, id); if (kind === 'project' && o.space !== 'p') await audit(db, C, 'حذف مشروع', o.name, '');
@@ -660,7 +706,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
   if (!db) return fail('قاعدة البيانات غير مربوطة');
   try {
     await init(db);
-    if (fn === 'buildInfo') return ok({version:'v286'});
+    if (fn === 'buildInfo') return ok({version:'v287'});
     if (fn === 'shareReq274') { // v274: طلب رخصة البناء من رابط العميل — عام، بالرمز السري فقط، وحين يفعّله المكتب (p.share.req)
       const tok = String(a[0] || ''), d0 = a[1] && typeof a[1] === 'object' ? a[1] : null;
       if (!/^[a-f0-9]{24,64}$/.test(tok) || !d0) return fail('الرابط غير صالح');
@@ -725,7 +771,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
       else if (['setPrivPin', 'unlockPriv', 'lockPriv'].includes(fn)) data = await nPriv(env, C, fn, a);
       else if (fn === 'listAudit') data = await nAudit(env, C, a[0]);
       else done = false;
-    } catch (e) { if (e instanceof UErr) return fail(e.message); throw e; }
+    } catch (e) { if (e instanceof UErr) { if (WRITES.has(fn)) { try { await log(db, C.tn, C.u.id, 'reject:' + fn, 0, Date.now() - t0, e.message); } catch (x) {} } return fail(e.message); } throw e; } // v287: كل حفظ مرفوض يُسجَّل بسببه
     if (done) { const ver = WRITES.has(fn) ? await bump(db, C.tn) : 0;
       waitUntil((async () => { try { await drain(env, 20000); const rk = 'rec:' + C.tn + ':' + C.u.id, last = Number(await cfgGet(db, rk) || 0); if (Date.now() - last > RECONCILE_MIN * 60000) { await cfgSet(db, rk, Date.now()); await reconcile(env, C); }
           else if (C.s.gt && Date.now() - (C.s.gt_at || 0) > KEEPALIVE_MIN * 60000) { await db.prepare('UPDATE sess2 SET gt_at = ? WHERE th = ?').bind(Date.now(), th).run(); await gasCall(env, C.s.gt, 'todoStatus', []).catch(() => {}); } } catch (e) { try { await log(db, C.tn, C.u.id, 'bg:' + fn, 0, 0, e.message || e); } catch (x) {} } })());
